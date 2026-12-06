@@ -113,3 +113,6 @@ dsh-mysql-client/
 5. 用「数据库管理」/「用户管理」做管理操作，或选库后点「新建查询」，写 SQL 并按 **⌘/Ctrl+Enter** 执行。
 6. 要编辑表结构或索引，点击表旁的齿轮图标，在「字段」和「索引」标签间切换。
 - 左侧栏可整体收起/展开：点击标题区的 «/» 按钮，收起后右侧查询区占满宽度。
+
+## 发布（GitHub Actions）
+推送版本 tag（如 `v1.2.5`）时自动读取 `package.json` 版本，若 npm 上不存在则发布到 npm（`npm publish --access public`）并用该 tag 创建 GitHub Release（自动生成 Release Notes，附带 `npm pack` 生成的 .tgz 离线安装包）。已发布版本跳过，避免重复。需在仓库 Secrets 配置 `NPM_TOKEN`；`GITHUB_TOKEN` 由 Actions 自动提供。

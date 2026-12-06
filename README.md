@@ -113,3 +113,6 @@ dsh-mysql-client/
 5. Use **Databases** / **User management** for administration, or choose a database, click **New query**, write SQL and press **⌘/Ctrl+Enter** to run it.
 6. To edit a table's structure or indexes, click the gear icon next to a table and switch between the **Columns** and **Indexes** tabs.
 - The left column can be collapsed/expanded as a whole: click the «/» button in the header; when collapsed the query area fills the width.
+
+## Publishing (GitHub Actions)
+Pushing a version tag (e.g. `v1.2.5`) reads the version from `package.json`; if not yet on npm it publishes with `npm publish --access public` and creates a GitHub Release from that tag (auto-generated notes, with a `.tgz` tarball from `npm pack`). Already-published versions are skipped. Requires a repo Secret `NPM_TOKEN`; `GITHUB_TOKEN` is provided automatically.

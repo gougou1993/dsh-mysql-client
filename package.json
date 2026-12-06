@@ -1,12 +1,21 @@
 {
   "name": "@oakzhong/dsh-mysql-client",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "private": false,
   "publishConfig": {
     "access": "public"
   },
   "type": "module",
   "description": "A MySQL client with connection management, query tabs and SQL execution.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gougou1993/dsh-mysql-client.git"
+  },
+  "homepage": "https://github.com/gougou1993/dsh-mysql-client#readme",
+  "bugs": {
+    "url": "https://github.com/gougou1993/dsh-mysql-client/issues"
+  },
+  "icon": "./icon.svg",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -50,5 +59,8 @@
     "MySQL",
     "SQL"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "engines": {
+    "dsh": "^0.2.3-alpha.3"
+  }
 }

@@ -1,118 +1,118 @@
-# DSH MySQL Client
+# DSH MySQL 客户端
 
-A MySQL client plugin for DeepSeek Harness (DSH). It adds a **MySQL Client** entry to the left sidebar: manage connections, open multiple query tabs, run and explain SQL, browse/edit table structures and indexes, and administer databases and users — all inside the Harness Web UI.
+一个面向 DeepSeek Harness（DSH）的 MySQL 客户端插件。它在左侧侧边栏添加「MySQL 客户端」入口，可以管理连接、打开多个查询标签、执行与解释 SQL、查看/编辑表结构与索引，以及管理数据库和用户——全部在 Harness Web UI 内完成。
 
-SQL execution runs on the Host through the pure-JavaScript `mysql2` driver, so **no local `mysql` CLI is required**. The target MySQL server only needs to be reachable over the network. Passwords are never stored in the browser; they live in the DSH credential store.
+SQL 执行在宿主端通过纯 JavaScript 的 `mysql2` 驱动完成，因此**不需要本地安装 `mysql` 命令行工具**，只要目标 MySQL 服务器网络可达即可。密码不会存放在浏览器，而是保存在 DSH 凭证库中。
 
-## Plugin Info
+## 插件信息
 
-| Field | Value |
+| 字段 | 值 |
 | --- | --- |
-| Package | `@oakzhong/dsh-mysql-client` |
-| Version | `1.2.4` |
-| Entry | `index.js` (Host) · `client.js` (Client) |
-| Type | DSH bundle plugin, ES module (`"type": "module"`, `"private": false`, public publish) |
-| Sidebar entry | MySQL Client (left sidebar) |
-| Description | A MySQL client with connection management, query tabs and SQL execution. |
+| 包名 | `@oakzhong/dsh-mysql-client` |
+| 版本 | `1.2.4` |
+| 入口 | `index.js`（宿主）· `client.js`（客户端） |
+| 类型 | DSH bundle 插件，ES 模块（`"type": "module"`、`"private": false`、公开发布） |
+| 侧边栏入口 | MySQL 客户端（左侧） |
+| 描述 | 具备连接管理、查询标签与 SQL 执行能力的 MySQL 客户端。 |
 
-## Tech Stack
+## 技术栈
 
-| Layer | Technology | Role |
+| 层 | 技术 | 作用 |
 | --- | --- | --- |
-| Client UI | React (via `window.__ModuleLoader__`) | Sidebar entry and the main React panel. |
-| Host runtime | Node.js | Executes every operation through the `mysql2` driver over a connection pool. No `mysql` CLI dependency. |
-| Database driver | `mysql2` (pure JavaScript) | One pooled connection per host/port/user/db + password fingerprint; results returned as structured rows and fields. |
-| Credentials | DSH `credentials` service | Passwords stored as refs in `$DSH_HOME/.credentials.yaml`, resolved on the Host only. |
-| Plugin framework | Cordis (`slots`, `locale`, `connection`, `credentials`) | UI injection, i18n dictionaries and HTTP routes. |
-| Client storage | `window.localStorage` | Non-secret UI state only: connections (without passwords), active selection and query tabs. |
-| Module format | ES Modules | Package entry points declared in `exports`. |
+| 客户端 UI | React（通过 `window.__ModuleLoader__`） | 侧边栏入口与主面板。 |
+| 宿主运行时 | Node.js | 通过 `mysql2` 驱动在连接池上执行所有操作，无 `mysql` CLI 依赖。 |
+| 数据库驱动 | `mysql2`（纯 JavaScript） | 按「主机/端口/用户/库 + 密码指纹」维护连接池，返回结构化行与字段。 |
+| 凭证 | DSH `credentials` 服务 | 密码以引用形式存放在 `$DSH_HOME/.credentials.yaml`，仅在宿主端解析。 |
+| 插件框架 | Cordis（`slots`、`locale`、`connection`、`credentials`） | UI 注入、国际化字典与 HTTP 路由。 |
+| 客户端存储 | `window.localStorage` | 仅保存非敏感 UI 状态：连接（不含密码）、当前选择、查询标签。 |
+| 模块格式 | ES Modules | 入口在 `exports` 中声明。 |
 
-## Features
+## 功能
 
-### 1. Connection Management
-- Create, edit and delete saved connections (`name`, `host`, `port`, `user`, `password`).
-- **Grouping**: connections are shown under collapsible group headers with an inline `(count)`; a blank group becomes "Ungrouped"; existing group names are offered for reuse.
-- **Export / Import**: export connections as JSON (passwords excluded); importing regenerates ids to avoid collisions and moves any carried password into the credential store.
-- **Test connection** (`SELECT 1`) with an inline green/red result banner.
-- **Collapsible form**: click the New/Edit connection title bar (▸/▾) to expand or collapse the form.
-- **Credential security**: passwords are stored only in the DSH credential store, never in browser `localStorage`; deleting a connection also clears its stored password.
+### 1. 连接管理
+- 新增、编辑、删除连接（`name`、`host`、`port`、`user`、`password`）。
+- **分组**：连接按可折叠分组展示，标题内联显示 `(数量)`；空分组归为「未分组」；已有分组名可复用。
+- **导出 / 导入**：导出连接为 JSON（不含密码）；导入时重新生成 id 避免冲突，携带的密码会转入凭证库。
+- **测试连接**（`SELECT 1`），结果以绿色/红色横幅内联显示。
+- **可折叠表单**：点击新建/编辑连接的标题栏（▸/▾）展开或收起表单。
+- **凭证安全**：密码只存于 DSH 凭证库，绝不写入浏览器 `localStorage`；删除连接时同步清除凭证。
 
-### 2. Server Information
-- Click **Server info** to fetch live status via `SHOW VARIABLES` / `SHOW GLOBAL STATUS`.
-- Shows MySQL version, edition, hostname, port, user, OS, architecture, data directory, charset, human-readable uptime, total/current/max connections, queries executed and slow queries.
-- Click **Hide info** to collapse; switching connections clears the panel.
+### 2. 服务器信息
+- 点击「服务器信息」，通过 `SHOW VARIABLES` / `SHOW GLOBAL STATUS` 获取实时状态。
+- 展示：MySQL 版本、版本说明、主机名、端口、用户、操作系统、架构、数据目录、字符集、可读化的运行时间、累计/当前/最大连接数、已执行查询数、慢查询数。
+- 点击「收起信息」折叠；切换连接自动清空。
 
-### 3. Query Tabs & SQL Execution
-- Multiple query tabs, each keeping its own SQL, database selection and result.
-- **Rename**: double-click a tab or click ✎; Enter/Esc to finish.
-- **Search**: a search box filters query tabs by name in real time; the list scrolls when crowded.
-- Run SQL with **Run** or **⌘/Ctrl+Enter**.
-- **EXPLAIN**: click **EXPLAIN** to prefix the SQL with `EXPLAIN` and view its query plan (an existing prefix is not duplicated).
-- Pick a database, browse its tables, click a table to insert a `SELECT * FROM ... LIMIT 100;` template.
-- Results render in a scrollable table with row counts and a truncation notice (the Host caps output at 500 rows).
+### 3. 查询标签与 SQL 执行
+- 多个查询标签，各自保存 SQL、所选数据库和结果。
+- **重命名**：双击标签或点 ✎，回车/Esc 完成。
+- **搜索**：搜索框按名称实时过滤标签，条目多时列表可滚动。
+- 通过「执行」或 **⌘/Ctrl+Enter** 运行 SQL。
+- **EXPLAIN**：点「EXPLAIN 分析」自动为 SQL 加 `EXPLAIN` 前缀并展示执行计划（已有前缀不会重复添加）。
+- 选择数据库、浏览数据表，点击表名插入 `SELECT * FROM ... LIMIT 100;` 模板。
+- 结果以可滚动表格展示，带行数统计与截断提示（宿主端最多返回 500 行）。
 
-### 4. Table Structure & Indexes
-- Inspect columns (`DESCRIBE`) and indexes (`SHOW INDEX`).
-- Add, modify and drop columns via generated `ALTER TABLE` statements; column options include name, type, length, NOT NULL, default, comment, primary key and auto-increment.
-- Create (`ADD [UNIQUE] INDEX ... USING <type>`) and drop (`DROP INDEX`) indexes.
+### 4. 表结构与索引
+- 查看列（`DESCRIBE`）与索引（`SHOW INDEX`）。
+- 通过生成的 `ALTER TABLE` 语句新增、修改、删除列；列选项含名称、类型、长度、非空、默认值、备注、主键、自增。
+- 创建（`ADD [UNIQUE] INDEX ... USING <type>`）与删除（`DROP INDEX`）索引。
 
-### 5. Result Export
-- Export the current result to **CSV**.
-- Export the current result as SQL **INSERT** statements.
+### 5. 结果导出
+- 将当前结果导出为 **CSV**。
+- 将当前结果导出为 SQL **INSERT** 语句。
 
-### 6. Database Management
-- Click **Databases** to open a panel listing all databases.
-- Create a database: name + charset (utf8mb4 / utf8 / latin1 / gbk). Names are strictly validated (letters, digits, underscores only, max 64 chars) and backtick-escaped on the Host to prevent SQL injection. The new database is auto-selected in the current query tab.
-- Drop a database with an in-app confirmation. System databases (`information_schema`, `mysql`, `performance_schema`, `sys`) are protected. Dropping clears that database's selection in query tabs.
-- The list has a search box for real-time filtering.
+### 6. 数据库管理
+- 点击「数据库管理」打开面板，列出所有数据库。
+- 新建数据库：填写名称并选择字符集（utf8mb4 / utf8 / latin1 / gbk）。名称严格校验（仅字母、数字、下划线，最长 64 字符）并在宿主端反引号转义以防注入；创建后自动在当前查询标签选中新库。
+- 删除数据库需应用内确认；系统库（`information_schema`、`mysql`、`performance_schema`、`sys`）受保护禁止删除；删除后清除查询标签中对该库的选择。
+- 列表带搜索框，可实时过滤。
 
-### 7. User Management
-- Click **User management** to open a panel listing accounts from `mysql.user` (with locked / password-expired status).
-- Create user (`CREATE USER`), drop user (`DROP USER`), change password (`ALTER USER`), and grant (`GRANT` with privileges and an optional database scope; blank = all databases).
-- Accounts use the `user@host` format (e.g. `app@%`, `app@localhost`); a bare user defaults to host `%`.
-- The list has a search box; dropping a user requires in-app confirmation.
-- All user/host/database names are escaped to prevent SQL injection. The connected account needs the corresponding administrative privileges.
+### 7. 用户管理
+- 点击「用户管理」打开面板，列出 `mysql.user` 中的账户（含锁定/密码过期状态）。
+- 新建用户（`CREATE USER`）、删除用户（`DROP USER`）、修改密码（`ALTER USER`）、授权（`GRANT`，可指定权限与数据库范围，留空=全部库）。
+- 账户格式为 `用户名@主机`（如 `app@%`、`app@localhost`），裸用户名默认主机 `%`。
+- 列表带搜索框；删除用户需应用内确认。
+- 所有用户名/主机/库名均转义以防注入；当前连接账户需具备相应管理权限。
 
-### Notes on UI
-- Connection button grid (2 columns, equal size): New connection · Test · Server info · Refresh databases · Databases · Users · Export · Import (import/export last).
-- Destructive actions (drop database, drop user) use an in-app confirmation dialog rather than the browser native `confirm`.
+### UI 说明
+- 连接按钮区（2 列等宽）：新建连接 · 测试连接 · 服务器信息 · 刷新库 · 数据库管理 · 用户管理 · 导出 · 导入（导入导出置后）。
+- 破坏性操作（删除库、删除用户）使用应用内确认弹窗，而非浏览器原生 `confirm`。
 
 ## Host API
 
-All routes are registered under `/api/dsh-mysql-client` through the `connection` service. Client sends connection details and text per request; the Host executes on a pooled connection.
+所有路由通过 `connection` 服务注册在 `/api/dsh-mysql-client` 下。客户端每次请求携带连接信息与文本，宿主在连接池上执行。
 
-| Group | Routes |
+| 分组 | 路由 |
 | --- | --- |
-| Connection | `test`, `info` |
-| Databases | `databases`, `createDatabase`, `dropDatabase` |
-| Tables | `tables`, `describe`, `indexes` |
-| SQL | `query`, `explain` |
-| Users | `users`, `createUser`, `dropUser`, `changePassword`, `grantPrivileges` |
-| Credentials | `secret_set`, `secret_clear`, `secret_has` |
+| 连接 | `test`、`info` |
+| 数据库 | `databases`、`createDatabase`、`dropDatabase` |
+| 数据表 | `tables`、`describe`、`indexes` |
+| SQL | `query`、`explain` |
+| 用户 | `users`、`createUser`、`dropUser`、`changePassword`、`grantPrivileges` |
+| 凭证 | `secret_set`、`secret_clear`、`secret_has` |
 
-## Directory Structure
+## 目录结构
 
 ```
 dsh-mysql-client/
-├── index.js              # Host half: mysql2 routes, pooling, credential resolution
-├── client.js             # Client half: sidebar entry, React panel and styles
+├── index.js              # 宿主端：mysql2 路由、连接池、凭证解析
+├── client.js             # 客户端：侧边栏入口、React 面板与样式
 ├── cordis.patch.yml      # DSH bundle patch
-├── icon.svg / icon.png   # Plugin icons
-├── locale/               # zh.json / en.json metadata
+├── icon.svg / icon.png   # 插件图标
+├── locale/               # zh.json / en.json 元数据
 ├── package.json
-├── README.md             # This document (English)
-└── README.zh.md          # Chinese documentation
+├── README.md             # 本文档（英文）
+└── README.zh.md          # 中文文档
 ```
 
-## Installation & Usage
+## 安装与使用
 
-1. Install this bundle into the target DSH profile and reload the Harness Web UI (it mounts immediately).
-2. No `mysql` CLI is needed — the `mysql2` driver is bundled. The target MySQL server must be reachable over the network.
-3. Open **MySQL Client** in the left sidebar.
-4. Create a connection (host, port, user, password), then click **Test connection**.
-5. Use **Databases** / **User management** for administration, or choose a database, click **New query**, write SQL and press **⌘/Ctrl+Enter** to run it.
-6. To edit a table's structure or indexes, click the gear icon next to a table and switch between the **Columns** and **Indexes** tabs.
-- The left column can be collapsed/expanded as a whole: click the «/» button in the header; when collapsed the query area fills the width.
+1. 将本 bundle 安装到目标 DSH profile 并刷新 Harness Web UI（会立即挂载）。
+2. 无需 `mysql` CLI —— 已内置 `mysql2` 驱动；目标 MySQL 服务器需网络可达。
+3. 在左侧侧边栏打开「MySQL 客户端」。
+4. 新建连接（主机、端口、用户、密码），点「测试连接」验证。
+5. 用「数据库管理」/「用户管理」做管理操作，或选库后点「新建查询」，写 SQL 并按 **⌘/Ctrl+Enter** 执行。
+6. 要编辑表结构或索引，点击表旁的齿轮图标，在「字段」和「索引」标签间切换。
+- 左侧栏可整体收起/展开：点击标题区的 «/» 按钮，收起后右侧查询区占满宽度。
 
-## Publishing (GitHub Actions)
-Pushing a version tag (e.g. `v1.2.6`) reads the version from `package.json`; if not yet on npm it publishes with `npm publish --access public` and creates a GitHub Release from that tag (auto-generated notes, with a `.tgz` tarball from `npm pack`). Already-published versions are skipped. Requires a repo Secret `NPM_TOKEN`; `GITHUB_TOKEN` is provided automatically.
+## 发布（GitHub Actions）
+推送版本 tag（如 `v1.2.6`）时自动读取 `package.json` 版本，若 npm 上不存在则发布到 npm（`npm publish --access public`）并用该 tag 创建 GitHub Release（自动生成 Release Notes，附带 `npm pack` 生成的 .tgz 离线安装包）。已发布版本跳过，避免重复。需在仓库 Secrets 配置 `NPM_TOKEN`；`GITHUB_TOKEN` 由 Actions 自动提供。

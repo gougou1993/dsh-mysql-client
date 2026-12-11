@@ -116,3 +116,46 @@ dsh-mysql-client/
 
 ## Publishing (GitHub Actions)
 Pushing a version tag (e.g. `v1.2.6`) reads the version from `package.json`; if not yet on npm it publishes with `npm publish --access public` and creates a GitHub Release from that tag (auto-generated notes, with a `.tgz` tarball from `npm pack`). Already-published versions are skipped. Requires a repo Secret `NPM_TOKEN`; `GITHUB_TOKEN` is provided automatically.
+
+
+## Data channel & agent tools / commands
+
+Connection config lives in a Host JSON file (`harness/storages/dsh-mysql-client.json`), shared by the panel, `/api`, agent tools and slash commands. Passwords always stay in the DSH credential store — never in the data file or tool arguments. Legacy browser data is migrated on upgrade.
+
+### Connection management
+- Each connection has a **Close** button: releases its Host pool (**config kept**); the next query reconnects automatically. Useful after a password change, server restart, or a broken connection.
+
+### Agent tools (called automatically in chat)
+
+Just describe what you want, or name the tool explicitly. Except `mysql_query` / `mysql_explain` (active connection), each tool accepts a `connection` parameter (name/id); omit to use the active connection.
+
+| Tool | Purpose | Parameters |
+| --- | --- | --- |
+| `mysql_query` | **Read-only** SQL query | `sql` (required, SELECT/SHOW/EXPLAIN/DESCRIBE only), `database` (optional), `connection` (optional) |
+| `mysql_databases` | List databases | `connection` (optional) |
+| `mysql_tables` | List tables | `database` (required), `connection` (optional) |
+| `mysql_info` | Server info (version, uptime, threads, queries) | `connection` (optional) |
+| `mysql_test` | Test connection | `connection` (optional) |
+| `mysql_describe` | Show table columns | `database`, `table` (required), `connection` (optional) |
+| `mysql_indexes` | Show table indexes | `database`, `table` (required), `connection` (optional) |
+| `mysql_explain` | EXPLAIN a query (read-only) | `sql` (required), `database` (optional), `connection` (optional) |
+| `mysql_users` | List users (read-only) | `connection` (optional) |
+| `mysql_close` | Close the pool (config kept) | `connection` (optional) |
+
+> Read-only constraint: `mysql_query` / `mysql_explain` accept only SELECT / SHOW / EXPLAIN / DESCRIBE; write statements are rejected. Destructive database/user management and password changes are not exposed as tools.
+> Tools register at plugin activation; start a new session if the current one cannot see them.
+
+### Slash commands (typed by the user)
+
+| Command | Purpose |
+| --- | --- |
+| `/mysql query <read-only SQL>` | Read-only query (active connection) |
+| `/mysql databases` | List databases |
+| `/mysql tables <database> [connection]` | List tables |
+| `/mysql info` | Server info |
+| `/mysql test` | Test connection |
+| `/mysql describe <database> <table> [connection]` | Show columns |
+| `/mysql indexes <database> <table> [connection]` | Show indexes |
+| `/mysql explain <SQL>` | EXPLAIN analysis |
+| `/mysql users` | List users |
+| `/mysql close [connection]` | Close the pool |

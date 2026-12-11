@@ -19,7 +19,7 @@ window.__ModuleLoader__.load({
 
     const zh = {
       title: 'MySQL 客户端', subtitle: '管理连接，新建查询页面，执行 SQL 语句。',
-      connections: '连接', newConn: '新建连接', edit: '编辑', del: '删除', save: '保存', cancel: '取消',
+      connections: '连接', newConn: '新建连接', edit: '编辑', del: '删除', closeConn: '关闭连接', closedOk: '连接已关闭，下次查询自动重连', save: '保存', cancel: '取消',
       name: '名称', host: '地址', port: '端口', user: '用户名', password: '密码',
       import: '导入连接', export: '导出连接', confirmImport: '导入将追加到现有连接列表，继续？',
       importOk: '成功导入 {n} 个连接', importFail: '导入失败：文件格式不正确', exported: '已导出 {n} 个连接（不含密码）',
@@ -64,7 +64,7 @@ window.__ModuleLoader__.load({
     }
     const en = {
       title: 'MySQL client', subtitle: 'Manage connections, open query tabs and run SQL.',
-      connections: 'Connections', newConn: 'New connection', edit: 'Edit', del: 'Delete', save: 'Save', cancel: 'Cancel',
+      connections: 'Connections', newConn: 'New connection', edit: 'Edit', del: 'Delete', closeConn: 'Close', closedOk: 'Connection closed; next query reconnects', save: 'Save', cancel: 'Cancel',
       name: 'Name', host: 'Host', port: 'Port', user: 'User', password: 'Password',
       import: 'Import', export: 'Export', confirmImport: 'Import will append to existing connections. Continue?',
       importOk: 'Imported {n} connections', importFail: 'Import failed: invalid file format', exported: 'Exported {n} connections (no passwords)',
@@ -112,6 +112,18 @@ window.__ModuleLoader__.load({
 
     function readJSON(key, fallback) { try { const r = window.localStorage.getItem(key); return r ? JSON.parse(r) : fallback } catch (_) { return fallback } }
     function writeJSON(key, v) { try { window.localStorage.setItem(key, JSON.stringify(v)) } catch (_) {} }
+    // Connections live on the Host (single source for UI + agent tools).
+    async function loadConns() {
+      try {
+        const d = await api('/connections', {})
+        return { conns: Array.isArray(d.connections) ? d.connections : [], activeId: typeof d.activeId === 'string' ? d.activeId : '' }
+      } catch (_) { return { conns: [], activeId: '' } }
+    }
+    function saveConns(conns, activeId) { api('/connections', { connections: conns, activeId }).catch(() => {}) }
+    async function closeConnection(cfg) {
+      const d = await api('/close', { connection: cfg })
+      return d
+    }
     function makeId() { return 'x-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7) }
 
     async function api(path, body) {
@@ -141,8 +153,9 @@ window.__ModuleLoader__.load({
     }
 
     function MysqlPanel({ ctx }) {
-      const [conns, setConns] = useState(() => readJSON(CONN_KEY, []))
-      const [activeId, setActiveId] = useState(() => { try { return window.localStorage.getItem(ACTIVE_KEY) || '' } catch (_) { return '' } })
+      const [conns, setConns] = useState([])
+      const [activeId, setActiveId] = useState('')
+      const [connsReady, setConnsReady] = useState(false)
       const [editing, setEditing] = useState(null)
       const [form, setForm] = useState({ name: '', host: '127.0.0.1', port: 3306, user: 'root', password: '', group: '' })
       const [ping, setPing] = useState('')
@@ -201,9 +214,17 @@ window.__ModuleLoader__.load({
 
       const connCfg = active ? { id: active.id, host: active.host, port: active.port, user: active.user, hasPassword: Boolean(active.hasPassword) } : null
 
-      useEffect(() => { writeJSON(CONN_KEY, conns) }, [conns])
+      // Load connections from Host once on mount.
+      useEffect(() => {
+        let alive = true
+        loadConns().then(({ conns: c, activeId: a }) => {
+          if (!alive) return
+          setConns(c); setActiveId(a); setConnsReady(true)
+        }).catch(() => { if (alive) setConnsReady(true) })
+        return () => { alive = false }
+      }, [])
+      useEffect(() => { if (connsReady) saveConns(conns, activeId) }, [conns, activeId, connsReady])
       useEffect(() => { writeJSON(TABS_KEY, tabs) }, [tabs])
-      useEffect(() => { try { window.localStorage.setItem(ACTIVE_KEY, activeId) } catch (_) {} }, [activeId])
 
       // One-time migration: older versions kept the plaintext password in localStorage.
       // Move any such value into the Host credential store, then drop it locally.
@@ -271,6 +292,13 @@ window.__ModuleLoader__.load({
         setConns((prev) => prev.filter((c) => c.id !== id))
         if (activeId === id) { setActiveId(''); setPing(''); setDatabases([]); setTables([]) }
       }, [activeId])
+      const closeConn = useCallback(async (c) => {
+        const cfg = { id: c.id, host: c.host, port: c.port, user: c.user, hasPassword: Boolean(c.hasPassword) }
+        try {
+          const d = await closeConnection(cfg)
+          setErr(d.msg || t('closedOk'))
+        } catch (e) { setErr(t('fail') + ': ' + e.message) }
+      }, [])
 
       const loadServerInfo = useCallback(async () => {
         if (!connCfg) return
@@ -711,6 +739,7 @@ window.__ModuleLoader__.load({
                             h('span', { className: 'dshMy-name' }, c.name),
                             h('span', { className: 'dshMy-addr' }, `${c.user}@${c.host}:${c.port}`),
                             c.hasPassword ? h('span', { className: 'dshMy-lock', title: t('pwdSaved') }, '🔒') : null,
+                            h('button', { type: 'button', className: 'dshMy-mini', title: t('closeConn'), onClick: (e) => { e.stopPropagation(); closeConn(c) } }, t('closeConn')),
                             h('button', { type: 'button', className: 'dshMy-mini', onClick: (e) => { e.stopPropagation(); editConn(c) } }, t('edit')),
                             h('button', { type: 'button', className: 'dshMy-mini dshMy-del', onClick: (e) => { e.stopPropagation(); removeConn(c.id) } }, '×')
                           )

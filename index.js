@@ -6,9 +6,13 @@
  * Client; passwords never enter the browser (they live in the DSH credential store).
  */
 import mysql from 'mysql2/promise'
+import { readFile, writeFile, mkdir, rename } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { homedir } from 'node:os'
 
 export const name = 'dsh-mysql-client'
-export const inject = ['connection', 'credentials']
+export const inject = ['connection', 'credentials', 'tools']
 
 const API = '/api/dsh-mysql-client'
 const CONNECT_TIMEOUT = 10000
@@ -171,7 +175,181 @@ function toTable(rows, fields) {
   return { columns, rows: matrix, truncated, message: truncated ? `结果超过 ${MAX_ROWS} 行，已截断` : '', affectedRows: null }
 }
 
+
+
+// --- shared read operations: used by both /api routes and agent tools ------
+// Query only allows read statements when called from agent tools/commands.
+const READ_SQL_RE = /^\s*(SELECT|SHOW|EXPLAIN|DESCRIBE|DESC|WITH)\b/i
+function assertReadOnly(sql) {
+  if (!READ_SQL_RE.test(sql || '')) throw new SqlError('只允许只读查询（SELECT / SHOW / EXPLAIN / DESCRIBE）。', 403)
+}
+async function opQuery(cfg, database, sql) {
+  const { rows, fields } = await runQuery(cfg, database || '', sql)
+  const t = toTable(rows, fields)
+  return { columns: t.columns, rows: t.rows, truncated: t.truncated, message: t.message || '执行成功', affectedRows: t.affectedRows }
+}
+async function opDatabases(cfg) {
+  const { rows } = await runQuery(cfg, '', 'SHOW DATABASES')
+  return toTable(rows, null).rows.map((r) => r[0]).filter(Boolean)
+}
+async function opTables(cfg, database) {
+  const { rows } = await runQuery(cfg, database, 'SHOW TABLES')
+  return toTable(rows, null).rows.map((r) => r[0]).filter(Boolean)
+}
+async function opTest(cfg) {
+  const { rows } = await runQuery(cfg, '', 'SELECT 1 AS ok')
+  const t = toTable(rows, null)
+  return Boolean(t.rows.length && Number(t.rows[0][0]) === 1)
+}
+async function opInfo(cfg) {
+  const varRows = toTable((await runQuery(cfg, '', 'SHOW VARIABLES')).rows, null).rows
+  const statusRows = toTable((await runQuery(cfg, '', 'SHOW GLOBAL STATUS')).rows, null).rows
+  const variables = {}, status = {}
+  for (const r of varRows) if (r[0] != null) variables[String(r[0]).toLowerCase()] = r[1]
+  for (const r of statusRows) if (r[0] != null) status[String(r[0]).toLowerCase()] = r[1]
+  const uptimeSec = Number(status.uptime || 0)
+  const uptime = [Math.floor(uptimeSec/86400) ? Math.floor(uptimeSec/86400)+'d' : '', Math.floor((uptimeSec%86400)/3600) ? Math.floor((uptimeSec%86400)/3600)+'h' : '', Math.floor((uptimeSec%3600)/60) ? Math.floor((uptimeSec%3600)/60)+'m' : ''].filter(Boolean).join(' ') || (uptimeSec+'s')
+  return {
+    version: variables.version || '-', uptime, uptimeSec,
+    threads: status.threads_connected || '-', maxConn: variables.max_connections || '-',
+    queries: status.questions || '-', slowQueries: status.slow_queries || '-',
+  }
+}
+function safeIdent(name) { return '`' + String(name).replace(/`/g, '``') + '`' }
+async function opDescribe(cfg, database, table) {
+  const { rows } = await runQuery(cfg, database, 'SHOW FULL COLUMNS FROM ' + safeIdent(database) + '.' + safeIdent(table))
+  return rows.map((r) => ({ field: r.Field || '', type: r.Type || '', nullable: r.Null || '', key: r.Key || '', default: r.Default || '' }))
+}
+async function opIndexes(cfg, database, table) {
+  const { rows } = await runQuery(cfg, database, 'SHOW INDEX FROM ' + safeIdent(database) + '.' + safeIdent(table))
+  const map = {}
+  for (const r of rows) {
+    const name = r.Key_name || ''
+    if (!name) continue
+    if (!map[name]) map[name] = { name, columns: [], unique: !Number(r.Non_unique) }
+    map[name].columns.push(r.Column_name || '')
+  }
+  return Object.values(map)
+}
+async function opExplain(cfg, database, sql) {
+  let q = String(sql || '').trim().replace(/;+\s*$/, '')
+  if (!q) throw new SqlError('请输入 SQL。')
+  assertReadOnly(q)
+  if (!/^EXPLAIN\s/i.test(q)) q = 'EXPLAIN ' + q
+  const { rows, fields } = await runQuery(cfg, database || '', q)
+  const t = toTable(rows, fields)
+  return { columns: t.columns, rows: t.rows, truncated: t.truncated }
+}
+async function opUsers(cfg) {
+  const { rows } = await runQuery(cfg, '', 'SELECT User AS user, Host AS host, account_locked, password_expired FROM mysql.user ORDER BY User, Host')
+  return toTable(rows, null).rows.map((r) => ({ user: String(r[0] ?? ''), host: String(r[1] ?? ''), locked: String(r[2] ?? ''), expired: String(r[3] ?? '') }))
+}
+function fmtTable(data, maxRows = 50) {
+  if (Array.isArray(data)) {
+    if (!data.length) return '(empty)'
+    // String arrays (e.g. database/table names): one value per line.
+    if (typeof data[0] === 'string') {
+      return data.slice(0, maxRows).join('\n') + (data.length > maxRows ? `\n... (${data.length - maxRows} more)` : '')
+    }
+    const keys = Object.keys(data[0])
+    const header = keys.join(' | ')
+    const body = data.slice(0, maxRows).map((row) => keys.map((k) => {
+      const v = row[k]; return Array.isArray(v) ? v.join(',') : (v == null ? '' : String(v))
+    }).join(' | ')).join('\n')
+    return header + '\n' + body + (data.length > maxRows ? `\n... (${data.length - maxRows} more)` : '')
+  }
+  if (data && Array.isArray(data.rows)) {
+    const header = (data.columns || []).join(' | ')
+    const body = data.rows.slice(0, maxRows).map((r) => r.map((v) => v == null ? '' : String(v)).join(' | ')).join('\n')
+    return (header ? header + '\n' : '') + body + (data.truncated ? '\n(truncated)' : '')
+  }
+  return JSON.stringify(data)
+}
+
+// --- Host connection store: connections live in a Host JSON file so agent
+// tools and commands can resolve them. Passwords stay in the credential store. ---
+function connStorePath() {
+  return join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'storages', 'dsh-mysql-client.json')
+}
+function normalizeConns(raw) {
+  return (Array.isArray(raw) ? raw : []).filter((c) => c && typeof c === 'object').map((c) => ({
+    id: typeof c.id === 'string' ? c.id : 'c-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
+    name: typeof c.name === 'string' ? c.name : (typeof c.host === 'string' ? c.host : 'unnamed'),
+    host: typeof c.host === 'string' ? c.host : '127.0.0.1',
+    port: Number(c.port) || 3306,
+    user: typeof c.user === 'string' ? c.user : 'root',
+    db: typeof c.db === 'string' ? c.db : '',
+    group: typeof c.group === 'string' ? c.group : '',
+    hasPassword: Boolean(c.hasPassword || c.password),
+    ...(typeof c.password === 'string' && c.password ? { password: c.password } : {}),
+  }))
+}
+let connLoadPromise = null
+async function loadConnStore() {
+  if (connLoadPromise) { await connLoadPromise; connLoadPromise = null }
+  const p = connStorePath()
+  if (!existsSync(p)) return { connections: [], activeId: '' }
+  try {
+    const d = JSON.parse(await readFile(p, 'utf8'))
+    return { connections: normalizeConns(d.connections), activeId: typeof d.activeId === 'string' ? d.activeId : '' }
+  } catch (_) { return { connections: [], activeId: '' } }
+}
+async function saveConnStore(connections, activeId) {
+  const p = connStorePath()
+  await mkdir(dirname(p), { recursive: true })
+  const tmp = p + '.tmp-' + process.pid
+  await writeFile(tmp, JSON.stringify({ version: 1, connections: normalizeConns(connections), activeId }, null, 2), 'utf8')
+  await rename(tmp, p)
+}
+async function migrateLegacyConns() {
+  const p = connStorePath()
+  if (existsSync(p)) return
+  try {
+    const profileDir = process.env.DSH_PROFILE_DIR || join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'profiles', process.env.DSH_PROFILE || 'desktop')
+    const file = join(profileDir, 'desktop-storage.json')
+    if (!existsSync(file)) return
+    const store = JSON.parse(await readFile(file, 'utf8'))
+    const raw = store['dsh-mysql-client.connections.v1']
+    const rawActive = store['dsh-mysql-client.active.v1']
+    if (!raw) return
+    const conns = normalizeConns(typeof raw === 'string' ? JSON.parse(raw) : raw)
+    if (conns.length) await saveConnStore(conns, typeof rawActive === 'string' ? rawActive : '')
+  } catch (_) {}
+}
+async function resolveConn(ctx, arg) {
+  const { connections, activeId } = await loadConnStore()
+  if (!connections.length) throw new SqlError('没有可用的 MySQL 连接，请先在面板中添加。', 404)
+  const key = String(arg || '').trim()
+  let found = null
+  if (key) {
+    found = connections.find((c) => c.id === key || c.name === key)
+    if (!found) {
+      const q = key.toLowerCase()
+      found = connections.find((c) => (c.name || '').toLowerCase().includes(q))
+    }
+    if (!found) throw new SqlError(`找不到连接「${key}」。`, 404)
+  } else {
+    found = connections.find((c) => c.id === activeId) || connections[0]
+  }
+  return await withStoredPassword(ctx, found)
+}
+
+// Close the Host pool for one connection (keeps the saved config; next query reconnects).
+async function closePool(ctx, arg) {
+  // UI sends the full connection config object; tools/commands send a name/id.
+  const cfg = (arg && typeof arg === 'object' && (arg.host || arg.id))
+    ? await withStoredPassword(ctx, arg)
+    : await resolveConn(ctx, arg)
+  const key = poolKey(cfg)
+  const pool = pools.get(key)
+  if (!pool) return { closed: false, name: cfg.name || cfg.host, msg: '该连接当前没有活跃连接池。' }
+  try { await pool.end() } catch (_) {}
+  pools.delete(key)
+  return { closed: true, name: cfg.name || cfg.host, msg: '已关闭连接池，下次查询将自动重连。' }
+}
+
 export function apply(ctx) {
+  connLoadPromise = migrateLegacyConns()
   ctx.effect(() => {
     const disposers = []
     const register = (entry) => {
@@ -184,6 +362,35 @@ export function apply(ctx) {
     }
 
     // Test connection.
+    // Connection config on Host (passwords excluded).
+    register(route('connections', ['POST'], async (request) => {
+      try {
+        const body = await readBody(request)
+        if (Array.isArray(body.connections)) {
+          const store = await loadConnStore()
+          await saveConnStore(normalizeConns(body.connections), body.activeId !== undefined ? body.activeId : store.activeId)
+          return json({ ok: true, count: normalizeConns(body.connections).length })
+        }
+        return json(await loadConnStore())
+      } catch (error) { return failure(error, '连接配置读写失败。') }
+    }))
+    register(route('active', ['POST'], async (request) => {
+      try {
+        const body = await readBody(request)
+        const store = await loadConnStore()
+        const activeId = typeof body.activeId === 'string' ? body.activeId : ''
+        await saveConnStore(store.connections, activeId)
+        return json({ ok: true, activeId })
+      } catch (error) { return failure(error, '激活连接失败。') }
+    }))
+    // Close (release) the Host pool for one connection; config is kept.
+    register(route('close', ['POST'], async (request) => {
+      try {
+        const body = await readBody(request)
+        return json(await closePool(ctx, body.connection))
+      } catch (error) { return failure(error, '关闭连接失败。') }
+    }))
+
     register(route('test', ['POST'], async (request) => {
       try {
         const body = await readBody(request)
@@ -510,6 +717,59 @@ export function apply(ctx) {
       } catch (error) { return failure(error, '查询密码状态失败。') }
     }))
 
+    // Agent tool: close (release) a connection pool.
+    if (ctx.tools) {
+      try {
+        const d = ctx.tools.register({
+          name: 'mysql_close',
+          description: 'Close the Host connection pool for a MySQL connection (keeps the saved config; the next query reconnects automatically). Provide a connection name/id; omit to close the active connection.',
+          parameters: { connection: { type: 'string', description: 'Connection name or id. Omit to use the active connection.' } },
+          output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: v }] },
+          async execute(args) {
+            try {
+              const r = await closePool(ctx, args && args.connection)
+              return `${r.msg} (${r.name})`
+            } catch (e) { return '关闭连接失败：' + e.message }
+          },
+        })
+        if (typeof d === 'function') disposers.push(d)
+      } catch (e) { console.warn(`[dsh-mysql-client] tool mysql_close rejected: ${(e && e.message) || e}`) }
+    }
+
+    // Nine read-only agent tools (plus mysql_close above).
+    if (ctx.tools) {
+      const output = { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: v }] }
+      const connP = { type: 'string', description: 'Connection name/id. Omit to use the active connection.' }
+      const dbP = { type: 'string', description: 'Database name.' }
+      const tableP = { type: 'string', description: 'Table name.' }
+      const regTool = (name, description, parameters, execute) => {
+        try { const d = ctx.tools.register({ name, description, parameters, output, execute }); if (typeof d === 'function') disposers.push(d) }
+        catch (e) { console.warn(`[dsh-mysql-client] tool ${name} rejected: ${(e && e.message) || e}`) }
+      }
+      regTool('mysql_query', 'Run a READ-ONLY SQL query (SELECT/SHOW/EXPLAIN/DESCRIBE). Write statements are rejected.', {
+          sql: { type: 'string', required: true, description: 'Read-only SQL.' },
+          database: { type: 'string', description: 'Optional database to use.' },
+          connection: connP,
+        },
+        async (args) => { try { assertReadOnly(args.sql); return fmtTable(await opQuery(await resolveConn(ctx, args.connection), args.database, args.sql)) } catch (e) { return e.message } })
+      regTool('mysql_databases', 'List databases on a MySQL connection.', { connection: connP },
+        async (args) => { try { return fmtTable(await opDatabases(await resolveConn(ctx, args.connection))) } catch (e) { return e.message } })
+      regTool('mysql_tables', 'List tables in a database.', { database: { ...dbP, required: true }, connection: connP },
+        async (args) => { try { return fmtTable(await opTables(await resolveConn(ctx, args.connection), args.database)) } catch (e) { return e.message } })
+      regTool('mysql_info', 'Read MySQL server info (version, uptime, threads, max connections, queries).', { connection: connP },
+        async (args) => { try { const i = await opInfo(await resolveConn(ctx, args.connection)); return `MySQL ${i.version} | uptime ${i.uptime} | threads ${i.threads}/${i.maxConn} | queries ${i.queries} | slow ${i.slowQueries}` } catch (e) { return e.message } })
+      regTool('mysql_test', 'Test a MySQL connection.', { connection: connP },
+        async (args) => { try { return (await opTest(await resolveConn(ctx, args.connection))) ? 'Connection OK' : 'Connection failed' } catch (e) { return e.message } })
+      regTool('mysql_describe', 'Show columns of a table.', { database: { ...dbP, required: true }, table: { ...tableP, required: true }, connection: connP },
+        async (args) => { try { return fmtTable(await opDescribe(await resolveConn(ctx, args.connection), args.database, args.table)) } catch (e) { return e.message } })
+      regTool('mysql_indexes', 'List indexes of a table.', { database: { ...dbP, required: true }, table: { ...tableP, required: true }, connection: connP },
+        async (args) => { try { return fmtTable(await opIndexes(await resolveConn(ctx, args.connection), args.database, args.table)) } catch (e) { return e.message } })
+      regTool('mysql_explain', 'EXPLAIN a SELECT query (read-only).', { sql: { type: 'string', required: true, description: 'SQL to explain.' }, database: dbP, connection: connP },
+        async (args) => { try { return fmtTable(await opExplain(await resolveConn(ctx, args.connection), args.database, args.sql)) } catch (e) { return e.message } })
+      regTool('mysql_users', 'List MySQL users (read-only).', { connection: connP },
+        async (args) => { try { return fmtTable(await opUsers(await resolveConn(ctx, args.connection))) } catch (e) { return e.message } })
+    }
+
     return () => {
       for (const pool of pools.values()) {
         try { pool.end().catch(() => {}) } catch (_) {}
@@ -523,4 +783,56 @@ export function apply(ctx) {
       }
     }
   }, 'dsh-mysql-client: routes')
+
+  // Slash command: /mysql close [connection]
+  ctx.inject(['commands'], (cmdCtx) => {
+    const d = cmdCtx.commands.register({
+      name: 'mysql',
+      description: 'MySQL read-only: /mysql query|databases|tables|info|test|describe|indexes|explain|users|close [args] [connection]',
+      input: { hint: '[query <sql>|databases|tables <db>|info|test|describe <db> <table>|indexes <db> <table>|explain <sql>|users|close] [connection]',
+        syntax: 'query <sql> | databases | tables <db> | info | test | describe <db> <table> | indexes <db> <table> | explain <sql> | users | close [connection]' },
+      async handler(invocation) {
+        const raw = String(invocation.rawInput || '').trim()
+        const parts = raw.split(/\s+/).filter(Boolean)
+        const op = (parts.shift() || '').toLowerCase()
+        // Query args are consumed BEFORE the trailing connection name is read.
+        const connArg = () => parts.join(' ')
+        const run = async (fn, explicitConn) => {
+          try { const cfg = await resolveConn(ctx, explicitConn !== undefined ? explicitConn : connArg()); return { kind: 'success', text: await fn(cfg) } }
+          catch (e) { return { kind: 'error', text: e.message } }
+        }
+        if (op === 'query') {
+          const sql = parts.join(' ')
+          if (!sql) return { kind: 'error', text: '用法：/mysql query <只读SQL>（使用当前激活连接）' }
+          // SQL may contain spaces; use the active connection. Tool form supports 'connection'.
+          return run(async (cfg) => { assertReadOnly(sql); return fmtTable(await opQuery(cfg, '', sql)) }, '')
+        }
+        if (op === 'databases') return run(async (cfg) => fmtTable(await opDatabases(cfg)))
+        if (op === 'tables') {
+          const db = parts.shift()
+          if (!db) return { kind: 'error', text: '用法：/mysql tables <数据库名> [连接名]' }
+          return run(async (cfg) => fmtTable(await opTables(cfg, db)))
+        }
+        if (op === 'info') return run(async (cfg) => { const i = await opInfo(cfg); return `MySQL ${i.version} | uptime ${i.uptime} | threads ${i.threads}/${i.maxConn}` })
+        if (op === 'test') return run(async (cfg) => (await opTest(cfg)) ? 'Connection OK' : 'Connection failed')
+        if (op === 'describe' || op === 'indexes') {
+          const db = parts.shift(), table = parts.shift()
+          if (!db || !table) return { kind: 'error', text: `用法：/mysql ${op} <数据库名> <表名> [连接名]` }
+          return run(async (cfg) => fmtTable(op === 'describe' ? await opDescribe(cfg, db, table) : await opIndexes(cfg, db, table)))
+        }
+        if (op === 'explain') {
+          const sql = parts.join(' ')
+          if (!sql) return { kind: 'error', text: '用法：/mysql explain <SQL>（使用当前激活连接）' }
+          return run(async (cfg) => fmtTable(await opExplain(cfg, '', sql)), '')
+        }
+        if (op === 'users') return run(async (cfg) => fmtTable(await opUsers(cfg)))
+        if (op === 'close') {
+          try { const r = await closePool(ctx, parts.join(' ')); return { kind: 'success', text: `${r.msg}（${r.name}）` } }
+          catch (e) { return { kind: 'error', text: '关闭连接失败：' + e.message } }
+        }
+        return { kind: 'error', text: '用法：/mysql query|databases|tables|info|test|describe|indexes|explain|users|close [参数] [连接名]' }
+      },
+    })
+    return () => { try { d?.() } catch (_) {} }
+  })
 }

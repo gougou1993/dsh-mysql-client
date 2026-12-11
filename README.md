@@ -116,3 +116,46 @@ dsh-mysql-client/
 
 ## 发布（GitHub Actions）
 推送版本 tag（如 `v1.2.6`）时自动读取 `package.json` 版本，若 npm 上不存在则发布到 npm（`npm publish --access public`）并用该 tag 创建 GitHub Release（自动生成 Release Notes，附带 `npm pack` 生成的 .tgz 离线安装包）。已发布版本跳过，避免重复。需在仓库 Secrets 配置 `NPM_TOKEN`；`GITHUB_TOKEN` 由 Actions 自动提供。
+
+
+## 数据通道与 Agent 工具 / 命令
+
+连接配置存于宿主端 JSON 文件（`harness/storages/dsh-mysql-client.json`），面板、`/api`、Agent Tool、斜杠命令共用同一份；密码始终在 DSH 凭证库，不进数据文件也不进工具参数。升级时自动从浏览器旧数据迁移。
+
+### 连接管理
+- 连接列表每个连接有「关闭连接」按钮：释放宿主端连接池（**配置保留**），下次查询自动重连；用于改密码 / 服务重启 / 连接异常后强制重连。
+
+### Agent Tool（对话中自动调用）
+
+自然语言表达即可，也可点名工具。除 `mysql_query` / `mysql_explain` 用激活连接外，其余工具的 `connection` 参数可传连接名/id，省略用激活连接。
+
+| 工具名 | 作用 | 参数 |
+| --- | --- | --- |
+| `mysql_query` | **只读** SQL 查询 | `sql`（必填，仅 SELECT/SHOW/EXPLAIN/DESCRIBE）、`database`（可选）、`connection`（可选）|
+| `mysql_databases` | 列出数据库 | `connection`（可选）|
+| `mysql_tables` | 列出表 | `database`（必填）、`connection`（可选）|
+| `mysql_info` | 服务器信息（版本/运行时间/连接数/查询数）| `connection`（可选）|
+| `mysql_test` | 测试连接 | `connection`（可选）|
+| `mysql_describe` | 查看表字段 | `database`、`table`（必填）、`connection`（可选）|
+| `mysql_indexes` | 查看表索引 | `database`、`table`（必填）、`connection`（可选）|
+| `mysql_explain` | EXPLAIN 分析（只读）| `sql`（必填）、`database`（可选）、`connection`（可选）|
+| `mysql_users` | 列出用户（只读）| `connection`（可选）|
+| `mysql_close` | 关闭连接池（配置保留）| `connection`（可选）|
+
+> 只读约束：`mysql_query` / `mysql_explain` 只接受 SELECT / SHOW / EXPLAIN / DESCRIBE，写操作（INSERT/UPDATE/DELETE/DROP 等）一律拒绝。破坏性的建删库、用户管理、改密码不做成工具。
+> 工具在插件激活时注册；当前会话看不到时请新开会话。
+
+### 斜杠命令（手动输入）
+
+| 命令 | 作用 |
+| --- | --- |
+| `/mysql query <只读SQL>` | 只读查询（用激活连接）|
+| `/mysql databases` | 列出数据库 |
+| `/mysql tables <数据库名> [连接名]` | 列出表 |
+| `/mysql info` | 服务器信息 |
+| `/mysql test` | 测试连接 |
+| `/mysql describe <数据库名> <表名> [连接名]` | 查看字段 |
+| `/mysql indexes <数据库名> <表名> [连接名]` | 查看索引 |
+| `/mysql explain <SQL>` | EXPLAIN 分析 |
+| `/mysql users` | 列出用户 |
+| `/mysql close [连接名/id]` | 关闭连接池 |

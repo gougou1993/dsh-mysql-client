@@ -58,6 +58,19 @@ Just describe what you want in chat. All AI capabilities are **read-only** — A
 | "List all users" | `mysql_users` |
 | "Close the current connection" | `mysql_close` |
 
-Or type a slash command: `/mysql databases`, `/mysql tables <db>`, `/mysql info`, `/mysql test`, `/mysql query <read-only SQL>`, `/mysql describe <db> <table>`, `/mysql indexes <db> <table>`, `/mysql explain <SQL>`, `/mysql users`, `/mysql close`.
+Or type a slash command:
+
+| Command | Purpose |
+| --- | --- |
+| `/mysql databases` | List databases |
+| `/mysql tables <db>` | List tables |
+| `/mysql info` | Server status |
+| `/mysql test` | Test connection |
+| `/mysql query <read-only SQL>` | Read-only query (active connection) |
+| `/mysql describe <db> <table>` | Show table columns |
+| `/mysql indexes <db> <table>` | Show table indexes |
+| `/mysql explain <SQL>` | EXPLAIN analysis (active connection) |
+| `/mysql users` | List users |
+| `/mysql close` | Close the current connection |
 
 > Read-only constraint: AI queries accept only SELECT / SHOW / EXPLAIN / DESCRIBE; write statements are rejected. Database/user management and password changes are done in the panel with confirmation. If AI doesn't see these tools right after installation, start a new chat.

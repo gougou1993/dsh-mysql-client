@@ -58,6 +58,19 @@
 | "列出所有用户" | `mysql_users` |
 | "关闭当前连接" | `mysql_close` |
 
-也可以手动输入斜杠命令：`/mysql databases`、`/mysql tables <库名>`、`/mysql info`、`/mysql test`、`/mysql query <只读SQL>`、`/mysql describe <库名> <表名>`、`/mysql indexes <库名> <表名>`、`/mysql explain <SQL>`、`/mysql users`、`/mysql close`。
+也可以手动输入斜杠命令：
+
+| 命令 | 作用 |
+| --- | --- |
+| `/mysql databases` | 列出数据库 |
+| `/mysql tables <库名>` | 列出表 |
+| `/mysql info` | 服务器状态 |
+| `/mysql test` | 测试连接 |
+| `/mysql query <只读SQL>` | 只读查询（用当前连接）|
+| `/mysql describe <库名> <表名>` | 查看表字段 |
+| `/mysql indexes <库名> <表名>` | 查看表索引 |
+| `/mysql explain <SQL>` | EXPLAIN 分析（用当前连接）|
+| `/mysql users` | 列出用户 |
+| `/mysql close` | 关闭当前连接 |
 
 > 只读约束：AI 的查询只接受 SELECT / SHOW / EXPLAIN / DESCRIBE，写操作（INSERT/UPDATE/DELETE/DROP）会被拒绝。建删库、用户管理、改密码这些请在面板里手动操作（带确认）。刚装完 AI 看不到能力时，新开一个对话。
